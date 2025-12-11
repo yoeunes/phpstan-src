@@ -3,6 +3,7 @@
 namespace PHPStan\Analyser;
 
 use PhpParser\Node\Expr;
+use PHPStan\Analyser\Fiber\ExpressionAnalysisRequest;
 use SplObjectStorage;
 
 final class ExpressionResultStorage
@@ -10,6 +11,9 @@ final class ExpressionResultStorage
 
 	/** @var SplObjectStorage<Expr, ExpressionResult> */
 	private SplObjectStorage $results;
+
+	/** @var array<array{fiber: Fiber<mixed, ExpressionResult|null, null, ExpressionAnalysisRequest|NodeCallbackRequest>, request: ExpressionAnalysisRequest}> */
+	public array $pendingFibers = [];
 
 	public function __construct()
 	{
