@@ -337,6 +337,22 @@ final class NodeScopeResolver
 			$nextStmts = $this->getNextUnreachableStatements(array_slice($nodes, $i + 1), true);
 			$this->processUnreachableStatement($nextStmts, $scope, $nodeCallback);
 		}
+
+		$this->processPendingFibers($expressionResultStorage, $nodeCallback);
+	}
+
+	private function storeResult(ExpressionResultStorage $storage, Expr $expr, ExpressionResult $result): void
+	{
+		$storage->storeResult($expr, $result);
+		$this->processPendingFibersForRequestedExpr($storage, $expr, $result);
+	}
+
+	protected function processPendingFibers(ExpressionResultStorage $storage, callable $nodeCallback): void
+	{
+	}
+
+	protected function processPendingFibersForRequestedExpr(ExpressionResultStorage $storage, Expr $expr, ExpressionResult $result): void
+	{
 	}
 
 	/**
@@ -381,14 +397,18 @@ final class NodeScopeResolver
 		StatementContext $context,
 	): StatementResult
 	{
-		return $this->processStmtNodesInternal(
+		$storage = new ExpressionResultStorage();
+		$result = $this->processStmtNodesInternal(
 			$parentNode,
 			$stmts,
 			$scope,
-			new ExpressionResultStorage(),
+			$storage,
 			$nodeCallback,
 			$context,
 		)->toPublic();
+		$this->processPendingFibers($storage, $nodeCallback);
+
+		return $result;
 	}
 
 	/**
@@ -544,7 +564,7 @@ final class NodeScopeResolver
 			$stmtScope = $this->processStmtVarAnnotation($scope, $stmt, $stmt->expr, $nodeCallback);
 		}
 
-		$nodeCallback($stmt, $stmtScope);
+		$this->callNodeCallback($nodeCallback, $stmt, $stmt, $stmtScope, $storage, ExpressionContext::createTopLevel());
 
 		$overridingThrowPoints = $this->getOverridingThrowPoints($stmt, $scope);
 
@@ -555,8 +575,8 @@ final class NodeScopeResolver
 			$alwaysTerminating = false;
 			$exitPoints = [];
 			foreach ($stmt->declares as $declare) {
-				$nodeCallback($declare, $scope);
-				$nodeCallback($declare->value, $scope);
+				$this->callNodeCallback($nodeCallback, $stmt, $declare, $scope, $storage, ExpressionContext::createTopLevel());
+				$this->callNodeCallback($nodeCallback, $stmt, $declare->value, $scope, $storage, ExpressionContext::createTopLevel());
 				if (
 					$declare->key->name !== 'strict_types'
 					|| !($declare->value instanceof Node\Scalar\Int_)
@@ -2559,7 +2579,7 @@ final class NodeScopeResolver
 			throw new ShouldNotHappenException(sprintf('Expr %s on line %d has already been analysed', get_class($expr), $expr->getStartLine()));
 		}
 
-		$this->callNodeCallbackWithExpression($nodeCallback, $expr, $scope, $context);
+		$this->callNodeCallbackWithExpression($nodeCallback, $stmt, $expr, $scope, $storage, $context);
 
 		if ($expr instanceof Variable) {
 			$hasYield = false;
@@ -2620,14 +2640,14 @@ final class NodeScopeResolver
 					}
 
 					$result = new ExpressionResult($scope, $hasYield, $isAlwaysTerminating, $throwPoints, $impurePoints);
-					$storage->storeResult($expr, $result);
+					$this->storeResult($storage, $expr, $result);
 
 					return $result;
 				},
 				true,
 			);
 			$scope = $result->getScope();
-			$storage->storeResult($expr, $result);
+			$this->storeResult($storage, $expr, $result);
 			$hasYield = $result->hasYield();
 			$throwPoints = $result->getThrowPoints();
 			$impurePoints = $result->getImpurePoints();
@@ -2666,7 +2686,7 @@ final class NodeScopeResolver
 							$result->getThrowPoints(),
 							$result->getImpurePoints(),
 						);
-						$storage->storeResult($expr, $result);
+						$this->storeResult($storage, $expr, $result);
 
 						return $result;
 					}
@@ -2676,7 +2696,7 @@ final class NodeScopeResolver
 				$expr instanceof Expr\AssignOp\Coalesce,
 			);
 			$scope = $result->getScope();
-			$storage->storeResult($expr, $result);
+			$this->storeResult($storage, $expr, $result);
 			$hasYield = $result->hasYield();
 			$throwPoints = $result->getThrowPoints();
 			$impurePoints = $result->getImpurePoints();
@@ -3177,7 +3197,7 @@ final class NodeScopeResolver
 				static fn (): MutatingScope => $scope->filterByTruthyValue($expr),
 				static fn (): MutatingScope => $scope->filterByFalseyValue($expr),
 			);
-			$storage->storeResult($expr, $result);
+			$this->storeResult($storage, $expr, $result);
 
 			return $result;
 		} elseif ($expr instanceof StaticCall) {
@@ -3390,7 +3410,7 @@ final class NodeScopeResolver
 				static fn (): MutatingScope => $scope->filterByTruthyValue($expr),
 				static fn (): MutatingScope => $scope->filterByFalseyValue($expr),
 			);
-			$storage->storeResult($expr, $result);
+			$this->storeResult($storage, $expr, $result);
 
 			return $result;
 		} elseif ($expr instanceof StaticPropertyFetch) {
@@ -3433,7 +3453,7 @@ final class NodeScopeResolver
 				[],
 				[],
 			);
-			$storage->storeResult($expr, $result);
+			$this->storeResult($storage, $expr, $result);
 
 			return $result;
 		} elseif ($expr instanceof Expr\ArrowFunction) {
@@ -3445,7 +3465,7 @@ final class NodeScopeResolver
 				[],
 				[],
 			);
-			$storage->storeResult($expr, $exprResult);
+			$this->storeResult($storage, $expr, $exprResult);
 			return $exprResult;
 		} elseif ($expr instanceof ErrorSuppress) {
 			$result = $this->processExprNode($stmt, $expr->expr, $scope, $storage, $nodeCallback, $context);
@@ -3542,7 +3562,7 @@ final class NodeScopeResolver
 				$leftMergedWithRightScope = $leftResult->getScope()->mergeWith($rightResult->getScope());
 			}
 
-			$this->callNodeCallbackWithExpression($nodeCallback, new BooleanAndNode($expr, $leftResult->getTruthyScope()), $scope, $context);
+			$this->callNodeCallbackWithExpression($nodeCallback, $stmt, new BooleanAndNode($expr, $leftResult->getTruthyScope()), $scope, $storage, $context);
 
 			$result = new ExpressionResult(
 				$leftMergedWithRightScope,
@@ -3553,7 +3573,7 @@ final class NodeScopeResolver
 				static fn (): MutatingScope => $rightResult->getScope()->filterByTruthyValue($expr),
 				static fn (): MutatingScope => $leftMergedWithRightScope->filterByFalseyValue($expr),
 			);
-			$storage->storeResult($expr, $result);
+			$this->storeResult($storage, $expr, $result);
 			return $result;
 		} elseif ($expr instanceof BooleanOr || $expr instanceof BinaryOp\LogicalOr) {
 			$leftResult = $this->processExprNode($stmt, $expr->left, $scope, $storage, $nodeCallback, $context->enterDeep());
@@ -3565,7 +3585,7 @@ final class NodeScopeResolver
 				$leftMergedWithRightScope = $leftResult->getScope()->mergeWith($rightResult->getScope());
 			}
 
-			$this->callNodeCallbackWithExpression($nodeCallback, new BooleanOrNode($expr, $leftResult->getFalseyScope()), $scope, $context);
+			$this->callNodeCallbackWithExpression($nodeCallback, $stmt, new BooleanOrNode($expr, $leftResult->getFalseyScope()), $scope, $storage, $context);
 
 			$result = new ExpressionResult(
 				$leftMergedWithRightScope,
@@ -3576,7 +3596,7 @@ final class NodeScopeResolver
 				static fn (): MutatingScope => $leftMergedWithRightScope->filterByTruthyValue($expr),
 				static fn (): MutatingScope => $rightResult->getScope()->filterByFalseyValue($expr),
 			);
-			$storage->storeResult($expr, $result);
+			$this->storeResult($storage, $expr, $result);
 			return $result;
 		} elseif ($expr instanceof Coalesce) {
 			$nonNullabilityResult = $this->ensureNonNullability($scope, $expr->left);
@@ -4048,7 +4068,7 @@ final class NodeScopeResolver
 				static fn (): MutatingScope => $finalScope->filterByTruthyValue($expr),
 				static fn (): MutatingScope => $finalScope->filterByFalseyValue($expr),
 			);
-			$storage->storeResult($expr, $result);
+			$this->storeResult($storage, $expr, $result);
 			return $result;
 
 		} elseif ($expr instanceof Expr\Yield_) {
@@ -4403,7 +4423,7 @@ final class NodeScopeResolver
 			static fn (): MutatingScope => $scope->filterByTruthyValue($expr),
 			static fn (): MutatingScope => $scope->filterByFalseyValue($expr),
 		);
-		$storage->storeResult($expr, $result);
+		$this->storeResult($storage, $expr, $result);
 		return $result;
 	}
 
@@ -4862,15 +4882,29 @@ final class NodeScopeResolver
 	 */
 	private function callNodeCallbackWithExpression(
 		callable $nodeCallback,
+		Node\Stmt $stmt,
 		Expr $expr,
 		MutatingScope $scope,
+		ExpressionResultStorage $storage,
 		ExpressionContext $context,
 	): void
 	{
 		if ($context->isDeep()) {
 			$scope = $scope->exitFirstLevelStatements();
 		}
-		$nodeCallback($expr, $scope);
+		$this->callNodeCallback($nodeCallback, $stmt, $expr, $scope, $storage, $context);
+	}
+
+	protected function callNodeCallback(
+		callable $nodeCallback,
+		Node\Stmt $stmt,
+		Node $node,
+		MutatingScope $scope,
+		ExpressionResultStorage $storage,
+		ExpressionContext $context,
+	): void
+	{
+		$nodeCallback($node, $scope);
 	}
 
 	/**
@@ -5131,7 +5165,7 @@ final class NodeScopeResolver
 		$exprResult = $this->processExprNode($stmt, $expr->expr, $arrowFunctionScope, $storage, $nodeCallback, ExpressionContext::createTopLevel());
 
 		$result = new ExpressionResult($scope, false, $exprResult->isAlwaysTerminating(), $exprResult->getThrowPoints(), $exprResult->getImpurePoints());
-		$storage->storeResult($expr, $result);
+		$this->storeResult($storage, $expr, $result);
 
 		return $result;
 	}
@@ -5575,7 +5609,7 @@ final class NodeScopeResolver
 					}
 				}
 
-				$this->callNodeCallbackWithExpression($nodeCallback, $arg->value, $scopeToPass, $context);
+				$this->callNodeCallbackWithExpression($nodeCallback, $stmt, $arg->value, $scopeToPass, $storage, $context);
 				$closureResult = $this->processClosureNode($stmt, $arg->value, $scopeToPass, $storage, $nodeCallback, $context, $parameterType ?? null);
 				if ($callCallbackImmediately) {
 					$throwPoints = array_merge($throwPoints, array_map(static fn (InternalThrowPoint $throwPoint) => $throwPoint->isExplicit() ? InternalThrowPoint::createExplicit($scope, $throwPoint->getType(), $arg->value, $throwPoint->canContainAnyThrowable()) : InternalThrowPoint::createImplicit($scope, $arg->value), $closureResult->getThrowPoints()));
@@ -5630,7 +5664,7 @@ final class NodeScopeResolver
 					}
 				}
 
-				$this->callNodeCallbackWithExpression($nodeCallback, $arg->value, $scopeToPass, $context);
+				$this->callNodeCallbackWithExpression($nodeCallback, $stmt, $arg->value, $scopeToPass, $storage, $context);
 				$arrowFunctionResult = $this->processArrowFunctionNode($stmt, $arg->value, $scopeToPass, $storage, $nodeCallback, $parameterType ?? null);
 				if ($callCallbackImmediately) {
 					$throwPoints = array_merge($throwPoints, array_map(static fn (InternalThrowPoint $throwPoint) => $throwPoint->isExplicit() ? InternalThrowPoint::createExplicit($scope, $throwPoint->getType(), $arg->value, $throwPoint->canContainAnyThrowable()) : InternalThrowPoint::createImplicit($scope, $arg->value), $arrowFunctionResult->getThrowPoints()));
