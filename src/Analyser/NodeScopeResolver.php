@@ -335,7 +335,7 @@ class NodeScopeResolver
 
 			$alreadyTerminated = true;
 			$nextStmts = $this->getNextUnreachableStatements(array_slice($nodes, $i + 1), true);
-			$this->processUnreachableStatement($nextStmts, $scope, $nodeCallback);
+			$this->processUnreachableStatement($nextStmts, $scope, $expressionResultStorage, $nodeCallback);
 		}
 
 		$this->processPendingFibers($expressionResultStorage, $nodeCallback);
@@ -359,7 +359,7 @@ class NodeScopeResolver
 	 * @param Node\Stmt[] $nextStmts
 	 * @param callable(Node $node, Scope $scope): void $nodeCallback
 	 */
-	private function processUnreachableStatement(array $nextStmts, MutatingScope $scope, callable $nodeCallback): void
+	private function processUnreachableStatement(array $nextStmts, MutatingScope $scope, ExpressionResultStorage $storage, callable $nodeCallback): void
 	{
 		if ($nextStmts === []) {
 			return;
@@ -381,7 +381,7 @@ class NodeScopeResolver
 			return;
 		}
 
-		$nodeCallback(new UnreachableStatementNode($unreachableStatement, $nextStatements), $scope);
+		$this->callNodeCallback($nodeCallback, new UnreachableStatementNode($unreachableStatement, $nextStatements), $scope, $storage);
 	}
 
 	/**
@@ -455,7 +455,7 @@ class NodeScopeResolver
 				if (count($endStatements) > 0) {
 					foreach ($endStatements as $endStatement) {
 						$endStatementResult = $endStatement->getResult();
-						$nodeCallback(new ExecutionEndNode(
+						$this->callNodeCallback($nodeCallback, new ExecutionEndNode(
 							$endStatement->getStatement(),
 							(new InternalStatementResult(
 								$endStatementResult->getScope(),
@@ -466,10 +466,10 @@ class NodeScopeResolver
 								$endStatementResult->getImpurePoints(),
 							))->toPublic(),
 							$parentNode->getReturnType() !== null,
-						), $endStatementResult->getScope());
+						), $endStatementResult->getScope(), $storage);
 					}
 				} else {
-					$nodeCallback(new ExecutionEndNode(
+					$this->callNodeCallback($nodeCallback, new ExecutionEndNode(
 						$stmt,
 						(new InternalStatementResult(
 							$scope,
@@ -480,7 +480,7 @@ class NodeScopeResolver
 							$statementResult->getImpurePoints(),
 						))->toPublic(),
 						$parentNode->getReturnType() !== null,
-					), $scope);
+					), $scope, $storage);
 				}
 			}
 
@@ -494,7 +494,7 @@ class NodeScopeResolver
 
 			$alreadyTerminated = true;
 			$nextStmts = $this->getNextUnreachableStatements(array_slice($stmts, $i + 1), $parentNode instanceof Node\Stmt\Namespace_);
-			$this->processUnreachableStatement($nextStmts, $scope, $nodeCallback);
+			$this->processUnreachableStatement($nextStmts, $scope, $storage, $nodeCallback);
 		}
 
 		$statementResult = new InternalStatementResult($scope, $hasYield, $alreadyTerminated, $exitPoints, $throwPoints, $impurePoints);
@@ -503,11 +503,11 @@ class NodeScopeResolver
 			if ($parentNode instanceof Expr\Closure) {
 				$parentNode = new Node\Stmt\Expression($parentNode, $parentNode->getAttributes());
 			}
-			$nodeCallback(new ExecutionEndNode(
+			$this->callNodeCallback($nodeCallback, new ExecutionEndNode(
 				$parentNode,
 				$statementResult->toPublic(),
 				$returnTypeNode !== null,
-			), $scope);
+			), $scope, $storage);
 		}
 
 		return $statementResult;
@@ -532,7 +532,7 @@ class NodeScopeResolver
 			&& !$stmt instanceof Node\Stmt\ClassConst
 			&& !$stmt instanceof Node\Stmt\Const_
 		) {
-			$scope = $this->processStmtVarAnnotation($scope, $stmt, null, $nodeCallback);
+			$scope = $this->processStmtVarAnnotation($scope, $storage, $stmt, null, $nodeCallback);
 		}
 
 		if ($stmt instanceof Node\Stmt\ClassMethod) {
@@ -558,10 +558,10 @@ class NodeScopeResolver
 
 		$stmtScope = $scope;
 		if ($stmt instanceof Node\Stmt\Expression && $stmt->expr instanceof Expr\Throw_) {
-			$stmtScope = $this->processStmtVarAnnotation($scope, $stmt, $stmt->expr->expr, $nodeCallback);
+			$stmtScope = $this->processStmtVarAnnotation($scope, $storage, $stmt, $stmt->expr->expr, $nodeCallback);
 		}
 		if ($stmt instanceof Return_) {
-			$stmtScope = $this->processStmtVarAnnotation($scope, $stmt, $stmt->expr, $nodeCallback);
+			$stmtScope = $this->processStmtVarAnnotation($scope, $storage, $stmt, $stmt->expr, $nodeCallback);
 		}
 
 		$this->callNodeCallback($nodeCallback, $stmt, $stmtScope, $storage);
@@ -611,7 +611,7 @@ class NodeScopeResolver
 			}
 
 			if ($stmt->returnType !== null) {
-				$nodeCallback($stmt->returnType, $scope);
+				$this->callNodeCallback($nodeCallback, $stmt->returnType, $scope, $storage);
 			}
 
 			if (!$isDeprecated) {
@@ -640,7 +640,7 @@ class NodeScopeResolver
 				throw new ShouldNotHappenException();
 			}
 
-			$nodeCallback(new InFunctionNode($functionReflection, $stmt), $functionScope);
+			$this->callNodeCallback($nodeCallback, new InFunctionNode($functionReflection, $stmt), $functionScope, $storage);
 
 			$gatheredReturnStatements = [];
 			$gatheredYieldStatements = [];
@@ -678,7 +678,7 @@ class NodeScopeResolver
 				$gatheredReturnStatements[] = new ReturnStatement($scope, $node);
 			}, StatementContext::createTopLevel())->toPublic();
 
-			$nodeCallback(new FunctionReturnStatementsNode(
+			$this->callNodeCallback($nodeCallback, new FunctionReturnStatementsNode(
 				$stmt,
 				$gatheredReturnStatements,
 				$gatheredYieldStatements,
@@ -686,7 +686,7 @@ class NodeScopeResolver
 				$executionEnds,
 				array_merge($statementResult->getImpurePoints(), $functionImpurePoints),
 				$functionReflection,
-			), $functionScope);
+			), $functionScope, $storage);
 		} elseif ($stmt instanceof Node\Stmt\ClassMethod) {
 			$hasYield = false;
 			$throwPoints = [];
@@ -699,7 +699,7 @@ class NodeScopeResolver
 			}
 
 			if ($stmt->returnType !== null) {
-				$nodeCallback($stmt->returnType, $scope);
+				$this->callNodeCallback($nodeCallback, $stmt->returnType, $scope, $storage);
 			}
 
 			if (!$isDeprecated) {
@@ -749,7 +749,7 @@ class NodeScopeResolver
 					if ($param->getDocComment() !== null) {
 						$phpDoc = $param->getDocComment()->getText();
 					}
-					$nodeCallback(new ClassPropertyNode(
+					$this->callNodeCallback($nodeCallback, new ClassPropertyNode(
 						$param->var->name,
 						$param->flags,
 						$param->type !== null ? ParserNodeTypeToPHPStanType::resolve($param->type, $classReflection) : null,
@@ -764,7 +764,7 @@ class NodeScopeResolver
 						$classReflection->isReadOnly(),
 						false,
 						$classReflection,
-					), $methodScope);
+					), $methodScope, $storage);
 					$this->processPropertyHooks(
 						$stmt,
 						$param->type,
@@ -784,7 +784,7 @@ class NodeScopeResolver
 				if (!$methodReflection instanceof PhpMethodFromParserNodeReflection) {
 					throw new ShouldNotHappenException();
 				}
-				$nodeCallback(new InClassMethodNode($classReflection, $methodReflection, $stmt), $methodScope);
+				$this->callNodeCallback($nodeCallback, new InClassMethodNode($classReflection, $methodReflection, $stmt), $methodScope, $storage);
 			}
 
 			if ($stmt->stmts !== null) {
@@ -838,7 +838,7 @@ class NodeScopeResolver
 					throw new ShouldNotHappenException();
 				}
 
-				$nodeCallback(new MethodReturnStatementsNode(
+				$this->callNodeCallback($nodeCallback, new MethodReturnStatementsNode(
 					$stmt,
 					$gatheredReturnStatements,
 					$gatheredYieldStatements,
@@ -847,7 +847,7 @@ class NodeScopeResolver
 					array_merge($statementResult->getImpurePoints(), $methodImpurePoints),
 					$classReflection,
 					$methodReflection,
-				), $methodScope);
+				), $methodScope, $storage);
 
 				if ($isConstructor && $this->narrowMethodScopeFromConstructor) {
 					$finalScope = null;
@@ -960,7 +960,7 @@ class NodeScopeResolver
 				&& !$stmt->expr instanceof Expr\PostDec
 				&& !$stmt->expr instanceof Expr\PreDec
 			) {
-				$nodeCallback(new NoopExpressionNode($stmt->expr, $hasAssign), $scope);
+				$this->callNodeCallback($nodeCallback, new NoopExpressionNode($stmt->expr, $hasAssign), $scope, $storage);
 			}
 			$scope = $result->getScope();
 			$scope = $scope->filterBySpecifiedTypes($this->typeSpecifier->specifyTypesInCondition(
@@ -1000,7 +1000,7 @@ class NodeScopeResolver
 			if (isset($stmt->namespacedName)) {
 				$classReflection = $this->getCurrentClassReflection($stmt, $stmt->namespacedName->toString(), $scope);
 				$classScope = $scope->enterClass($classReflection);
-				$nodeCallback(new InClassNode($stmt, $classReflection), $classScope);
+				$this->callNodeCallback($nodeCallback, new InClassNode($stmt, $classReflection), $classScope, $storage);
 			} elseif ($stmt instanceof Class_) {
 				if ($stmt->name === null) {
 					throw new ShouldNotHappenException();
@@ -1011,7 +1011,7 @@ class NodeScopeResolver
 					$classReflection = $this->reflectionProvider->getAnonymousClassReflection($stmt, $scope);
 				}
 				$classScope = $scope->enterClass($classReflection);
-				$nodeCallback(new InClassNode($stmt, $classReflection), $classScope);
+				$this->callNodeCallback($nodeCallback, new InClassNode($stmt, $classReflection), $classScope, $storage);
 			} else {
 				throw new ShouldNotHappenException();
 			}
@@ -1057,9 +1057,9 @@ class NodeScopeResolver
 			}
 
 			$this->processStmtNodesInternal($stmt, $classLikeStatements, $classScope, $storage, $classStatementsGathererCallback, $context);
-			$nodeCallback(new ClassPropertiesNode($stmt, $this->readWritePropertiesExtensionProvider, $classStatementsGatherer->getProperties(), $classStatementsGatherer->getPropertyUsages(), $classStatementsGatherer->getMethodCalls(), $classStatementsGatherer->getReturnStatementsNodes(), $classStatementsGatherer->getPropertyAssigns(), $classReflection), $classScope);
-			$nodeCallback(new ClassMethodsNode($stmt, $classStatementsGatherer->getMethods(), $classStatementsGatherer->getMethodCalls(), $classReflection), $classScope);
-			$nodeCallback(new ClassConstantsNode($stmt, $classStatementsGatherer->getConstants(), $classStatementsGatherer->getConstantFetches(), $classReflection), $classScope);
+			$this->callNodeCallback($nodeCallback, new ClassPropertiesNode($stmt, $this->readWritePropertiesExtensionProvider, $classStatementsGatherer->getProperties(), $classStatementsGatherer->getPropertyUsages(), $classStatementsGatherer->getMethodCalls(), $classStatementsGatherer->getReturnStatementsNodes(), $classStatementsGatherer->getPropertyAssigns(), $classReflection), $classScope, $storage);
+			$this->callNodeCallback($nodeCallback, new ClassMethodsNode($stmt, $classStatementsGatherer->getMethods(), $classStatementsGatherer->getMethodCalls(), $classReflection), $classScope, $storage);
+			$this->callNodeCallback($nodeCallback, new ClassConstantsNode($stmt, $classStatementsGatherer->getConstants(), $classStatementsGatherer->getConstantFetches(), $classReflection), $classScope, $storage);
 			$classReflection->evictPrivateSymbols();
 			$this->calledMethodResults = [];
 		} elseif ($stmt instanceof Node\Stmt\Property) {
@@ -1077,7 +1077,7 @@ class NodeScopeResolver
 			}
 
 			foreach ($stmt->props as $prop) {
-				$nodeCallback($prop, $scope);
+				$this->callNodeCallback($nodeCallback, $prop, $scope, $storage);
 				if ($prop->default !== null) {
 					$this->processExprNode($stmt, $prop->default, $scope, $storage, $nodeCallback, ExpressionContext::createDeep());
 				}
@@ -1096,7 +1096,8 @@ class NodeScopeResolver
 				$propStmt = clone $stmt;
 				$propStmt->setAttributes($prop->getAttributes());
 				$propStmt->setAttribute('originalPropertyStmt', $stmt);
-				$nodeCallback(
+				$this->callNodeCallback(
+					$nodeCallback,
 					new ClassPropertyNode(
 						$propertyName,
 						$stmt->flags,
@@ -1114,6 +1115,7 @@ class NodeScopeResolver
 						$scope->getClassReflection(),
 					),
 					$scope,
+					$storage,
 				);
 			}
 
@@ -1134,7 +1136,7 @@ class NodeScopeResolver
 			}
 
 			if ($stmt->type !== null) {
-				$nodeCallback($stmt->type, $scope);
+				$this->callNodeCallback($nodeCallback, $stmt->type, $scope, $storage);
 			}
 		} elseif ($stmt instanceof If_) {
 			$conditionType = ($this->treatPhpDocTypesAsCertain ? $scope->getType($stmt->cond) : $scope->getNativeType($stmt->cond))->toBoolean();
@@ -1172,7 +1174,7 @@ class NodeScopeResolver
 
 			$condScope = $scope;
 			foreach ($stmt->elseifs as $elseif) {
-				$nodeCallback($elseif, $scope);
+				$this->callNodeCallback($nodeCallback, $elseif, $scope, $storage);
 				$elseIfConditionType = ($this->treatPhpDocTypesAsCertain ? $condScope->getType($elseif->cond) : $scope->getNativeType($elseif->cond))->toBoolean();
 				$condResult = $this->processExprNode($stmt, $elseif->cond, $condScope, $storage, $nodeCallback, ExpressionContext::createDeep());
 				$throwPoints = array_merge($throwPoints, $condResult->getThrowPoints());
@@ -1217,7 +1219,7 @@ class NodeScopeResolver
 					$alwaysTerminating = false;
 				}
 			} else {
-				$nodeCallback($stmt->else, $scope);
+				$this->callNodeCallback($nodeCallback, $stmt->else, $scope, $storage);
 				$branchScopeStatementResult = $this->processStmtNodesInternal($stmt->else, $stmt->else->stmts, $scope, $storage, $nodeCallback, $context);
 
 				if (!$ifAlwaysTrue && !$lastElseIfConditionIsTrue) {
@@ -1264,16 +1266,16 @@ class NodeScopeResolver
 			if ($stmt->expr instanceof Variable && is_string($stmt->expr->name)) {
 				$scope = $this->processVarAnnotation($scope, [$stmt->expr->name], $stmt);
 			}
-			$nodeCallback(new InForeachNode($stmt), $scope);
+			$this->callNodeCallback($nodeCallback, new InForeachNode($stmt), $scope, $storage);
 			$originalScope = $scope;
 			$bodyScope = $scope;
 
 			if ($stmt->keyVar instanceof Variable) {
-				$nodeCallback(new VariableAssignNode($stmt->keyVar, new GetIterableKeyTypeExpr($stmt->expr)), $originalScope);
+				$this->callNodeCallback($nodeCallback, new VariableAssignNode($stmt->keyVar, new GetIterableKeyTypeExpr($stmt->expr)), $originalScope, $storage);
 			}
 
 			if ($stmt->valueVar instanceof Variable) {
-				$nodeCallback(new VariableAssignNode($stmt->valueVar, new GetIterableValueTypeExpr($stmt->expr)), $originalScope);
+				$this->callNodeCallback($nodeCallback, new VariableAssignNode($stmt->valueVar, new GetIterableValueTypeExpr($stmt->expr)), $originalScope, $storage);
 			}
 
 			$originalStorage = $storage;
@@ -1506,7 +1508,7 @@ class NodeScopeResolver
 			}
 
 			$isIterableAtLeastOnce = $beforeCondBooleanType->isTrue()->yes();
-			$nodeCallback(new BreaklessWhileLoopNode($stmt, $finalScopeResult->toPublic()->getExitPoints()), $bodyScopeMaybeRan);
+			$this->callNodeCallback($nodeCallback, new BreaklessWhileLoopNode($stmt, $finalScopeResult->toPublic()->getExitPoints()), $bodyScopeMaybeRan, $storage);
 
 			if ($alwaysIterates) {
 				$isAlwaysTerminating = count($finalScopeResult->getExitPointsByType(Break_::class)) === 0;
@@ -1584,7 +1586,7 @@ class NodeScopeResolver
 			$condBooleanType = ($this->treatPhpDocTypesAsCertain ? $bodyScope->getType($stmt->cond) : $bodyScope->getNativeType($stmt->cond))->toBoolean();
 			$alwaysIterates = $condBooleanType->isTrue()->yes() && $context->isTopLevel();
 
-			$nodeCallback(new DoWhileLoopConditionNode($stmt->cond, $bodyScopeResult->toPublic()->getExitPoints()), $bodyScope);
+			$this->callNodeCallback($nodeCallback, new DoWhileLoopConditionNode($stmt->cond, $bodyScopeResult->toPublic()->getExitPoints()), $bodyScope, $storage);
 
 			if ($alwaysIterates) {
 				$alwaysTerminating = count($bodyScopeResult->getExitPointsByType(Break_::class)) === 0;
@@ -1859,7 +1861,7 @@ class NodeScopeResolver
 			$pastCatchTypes = new NeverType();
 
 			foreach ($stmt->catches as $catchNode) {
-				$nodeCallback($catchNode, $scope);
+				$this->callNodeCallback($nodeCallback, $catchNode, $scope, $storage);
 
 				$originalCatchTypes = array_map(static fn (Name $name): Type => new ObjectType($name->toString()), $catchNode->types);
 				$catchTypes = array_map(static fn (Type $type): Type => TypeCombinator::remove($type, $pastCatchTypes), $originalCatchTypes);
@@ -1944,7 +1946,7 @@ class NodeScopeResolver
 					if ($matched) {
 						continue;
 					}
-					$nodeCallback(new CatchWithUnthrownExceptionNode($catchNode, $catchTypes[$catchTypeIndex], $originalCatchTypes[$catchTypeIndex]), $scope);
+					$this->callNodeCallback($nodeCallback, new CatchWithUnthrownExceptionNode($catchNode, $catchTypes[$catchTypeIndex], $originalCatchTypes[$catchTypeIndex]), $scope, $storage);
 				}
 
 				if (count($matchingThrowPoints) === 0) {
@@ -2035,10 +2037,10 @@ class NodeScopeResolver
 				$finallyScope = $finallyResult->getScope();
 				$finalScope = $finallyResult->isAlwaysTerminating() ? $finalScope : $finalScope->processFinallyScope($finallyScope, $originalFinallyScope);
 				if (count($finallyResult->getExitPoints()) > 0) {
-					$nodeCallback(new FinallyExitPointsNode(
+					$this->callNodeCallback($nodeCallback, new FinallyExitPointsNode(
 						$finallyResult->toPublic()->getExitPoints(),
 						$finallyExitPoints,
-					), $scope);
+					), $scope, $storage);
 				}
 				$exitPoints = array_merge($exitPoints, $finallyResult->getExitPoints());
 			}
@@ -2101,7 +2103,7 @@ class NodeScopeResolver
 			$throwPoints = [];
 			$impurePoints = [];
 			foreach ($stmt->uses as $use) {
-				$nodeCallback($use, $scope);
+				$this->callNodeCallback($nodeCallback, $use, $scope, $storage);
 			}
 		} elseif ($stmt instanceof Node\Stmt\Global_) {
 			$hasYield = false;
@@ -2172,7 +2174,7 @@ class NodeScopeResolver
 			$throwPoints = [];
 			$impurePoints = [];
 			foreach ($stmt->consts as $const) {
-				$nodeCallback($const, $scope);
+				$this->callNodeCallback($nodeCallback, $const, $scope, $storage);
 				$constResult = $this->processExprNode($stmt, $const->value, $scope, $storage, $nodeCallback, ExpressionContext::createDeep());
 				$impurePoints = array_merge($impurePoints, $constResult->getImpurePoints());
 				if ($const->namespacedName !== null) {
@@ -2188,7 +2190,7 @@ class NodeScopeResolver
 			$impurePoints = [];
 			$this->processAttributeGroups($stmt, $stmt->attrGroups, $scope, $storage, $nodeCallback);
 			foreach ($stmt->consts as $const) {
-				$nodeCallback($const, $scope);
+				$this->callNodeCallback($nodeCallback, $const, $scope, $storage);
 				$constResult = $this->processExprNode($stmt, $const->value, $scope, $storage, $nodeCallback, ExpressionContext::createDeep());
 				$impurePoints = array_merge($impurePoints, $constResult->getImpurePoints());
 				if ($scope->getClassReflection() === null) {
@@ -2238,7 +2240,7 @@ class NodeScopeResolver
 			$hasYield = false;
 			$throwPoints = [];
 			foreach ($stmt->uses as $use) {
-				$nodeCallback($use, $scope);
+				$this->callNodeCallback($node, $use, $scope, $storage);
 			}
 			$impurePoints = [];
 		} else {
@@ -2657,7 +2659,7 @@ class NodeScopeResolver
 				$varChangedScope = false;
 				$scope = $this->processVarAnnotation($scope, $vars, $stmt, $varChangedScope);
 				if (!$varChangedScope) {
-					$scope = $this->processStmtVarAnnotation($scope, $stmt, null, $nodeCallback);
+					$scope = $this->processStmtVarAnnotation($scope, $storage, $stmt, null, $nodeCallback);
 				}
 			}
 		} elseif ($expr instanceof Expr\AssignOp) {
@@ -3141,7 +3143,7 @@ class NodeScopeResolver
 			if ($methodReflection !== null) {
 				$hasSideEffects = $methodReflection->hasSideEffects();
 				if ($hasSideEffects->yes() || $methodReflection->getName() === '__construct') {
-					$nodeCallback(new InvalidateExprNode($expr->var), $scope);
+					$this->callNodeCallback($nodeCallback, new InvalidateExprNode($expr->var), $scope, $storage);
 					$scope = $scope->invalidateExpression($expr->var, true);
 				}
 				if ($parametersAcceptor !== null && !$methodReflection->isStatic()) {
@@ -3534,7 +3536,7 @@ class NodeScopeResolver
 			$isAlwaysTerminating = false;
 			foreach ($expr->items as $arrayItem) {
 				$itemNodes[] = new LiteralArrayItem($scope, $arrayItem);
-				$nodeCallback($arrayItem, $scope);
+				$this->callNodeCallback($nodeCallback, $arrayItem, $scope, $storage);
 				if ($arrayItem->key !== null) {
 					$keyResult = $this->processExprNode($stmt, $arrayItem->key, $scope, $storage, $nodeCallback, $context->enterDeep());
 					$hasYield = $hasYield || $keyResult->hasYield();
@@ -3551,7 +3553,7 @@ class NodeScopeResolver
 				$isAlwaysTerminating = $isAlwaysTerminating || $valueResult->isAlwaysTerminating();
 				$scope = $valueResult->getScope();
 			}
-			$nodeCallback(new LiteralArrayNode($expr, $itemNodes), $scope);
+			$this->callNodeCallback($nodeCallback, new LiteralArrayNode($expr, $itemNodes), $scope, $storage);
 		} elseif ($expr instanceof BooleanAnd || $expr instanceof BinaryOp\LogicalAnd) {
 			$leftResult = $this->processExprNode($stmt, $expr->left, $scope, $storage, $nodeCallback, $context->enterDeep());
 			$rightResult = $this->processExprNode($stmt, $expr->right, $leftResult->getTruthyScope(), $storage, $nodeCallback, $context);
@@ -3782,7 +3784,7 @@ class NodeScopeResolver
 				$hasYield = false;
 				$throwPoints = [];
 				$impurePoints = [];
-				$nodeCallback($expr->class, $scope);
+				$this->callNodeCallback($nodeCallback, $expr->class, $scope, $storage);
 			}
 
 			if ($expr->name instanceof Expr) {
@@ -3793,7 +3795,7 @@ class NodeScopeResolver
 				$impurePoints = array_merge($impurePoints, $result->getImpurePoints());
 				$isAlwaysTerminating = $isAlwaysTerminating || $result->isAlwaysTerminating();
 			} else {
-				$nodeCallback($expr->name, $scope);
+				$this->callNodeCallback($nodeCallback, $expr->name, $scope, $storage);
 			}
 		} elseif ($expr instanceof Expr\Empty_) {
 			$nonNullabilityResult = $this->ensureNonNullability($scope, $expr->expr);
@@ -4319,7 +4321,7 @@ class NodeScopeResolver
 
 			ksort($armNodes, SORT_NUMERIC);
 
-			$nodeCallback(new MatchExpressionNode($expr->cond, array_values($armNodes), $expr, $matchScope), $scope);
+			$this->callNodeCallback($nodeCallback, new MatchExpressionNode($expr->cond, array_values($armNodes), $expr, $matchScope), $scope, $storage);
 		} elseif ($expr instanceof AlwaysRememberedExpr) {
 			$result = $this->processExprNode($stmt, $expr->getExpr(), $scope, $storage, $nodeCallback, $context);
 			$hasYield = $result->hasYield();
@@ -4406,7 +4408,7 @@ class NodeScopeResolver
 			$throwPoints = [];
 			$impurePoints = [];
 			$isAlwaysTerminating = false;
-			$nodeCallback($expr->name, $scope);
+			$this->callNodeCallback($nodeCallback, $expr->name, $scope, $storage);
 		} else {
 			$hasYield = false;
 			$throwPoints = [];
@@ -4977,7 +4979,7 @@ class NodeScopeResolver
 		}
 
 		if ($expr->returnType !== null) {
-			$nodeCallback($expr->returnType, $scope);
+			$this->callNodeCallback($nodeCallback, $expr->returnType, $scope, $storage);
 		}
 
 		$closureScope = $scope->enterAnonymousFunction($expr, $callableParameters);
@@ -4990,7 +4992,7 @@ class NodeScopeResolver
 		$returnType = $closureType->getReturnType();
 		$isAlwaysTerminating = ($returnType instanceof NeverType && $returnType->isExplicit());
 
-		$nodeCallback(new InClosureNode($closureType, $expr), $closureScope);
+		$this->callNodeCallback($nodeCallback, new InClosureNode($closureType, $expr), $closureScope, $storage);
 
 		$executionEnds = [];
 		$gatheredReturnStatements = [];
@@ -5033,14 +5035,14 @@ class NodeScopeResolver
 		if (count($byRefUses) === 0) {
 			$statementResult = $this->processStmtNodesInternal($expr, $expr->stmts, $closureScope, $storage, $closureStmtsCallback, StatementContext::createTopLevel());
 			$publicStatementResult = $statementResult->toPublic();
-			$nodeCallback(new ClosureReturnStatementsNode(
+			$this->callNodeCallback($nodeCallback, new ClosureReturnStatementsNode(
 				$expr,
 				$gatheredReturnStatements,
 				$gatheredYieldStatements,
 				$publicStatementResult,
 				$executionEnds,
 				array_merge($publicStatementResult->getImpurePoints(), $closureImpurePoints),
-			), $closureScope);
+			), $closureScope, $storage);
 
 			return new ProcessClosureResult($scope, $statementResult->getThrowPoints(), $statementResult->getImpurePoints(), $invalidateExpressions, $isAlwaysTerminating);
 		}
@@ -5083,14 +5085,14 @@ class NodeScopeResolver
 		$storage = $originalStorage;
 		$statementResult = $this->processStmtNodesInternal($expr, $expr->stmts, $closureScope, $storage, $closureStmtsCallback, StatementContext::createTopLevel());
 		$publicStatementResult = $statementResult->toPublic();
-		$nodeCallback(new ClosureReturnStatementsNode(
+		$this->callNodeCallback($nodeCallback, new ClosureReturnStatementsNode(
 			$expr,
 			$gatheredReturnStatements,
 			$gatheredYieldStatements,
 			$publicStatementResult,
 			$executionEnds,
 			array_merge($publicStatementResult->getImpurePoints(), $closureImpurePoints),
-		), $closureScope);
+		), $closureScope, $storage);
 
 		return new ProcessClosureResult($scope->processClosureScope($closureResultScope, null, $byRefUses), $statementResult->getThrowPoints(), $statementResult->getImpurePoints(), $invalidateExpressions, $isAlwaysTerminating);
 	}
@@ -5144,7 +5146,7 @@ class NodeScopeResolver
 			$this->processParamNode($stmt, $param, $scope, $storage, $nodeCallback);
 		}
 		if ($expr->returnType !== null) {
-			$nodeCallback($expr->returnType, $scope);
+			$this->callNodeCallback($nodeCallback, $expr->returnType, $scope, $storage);
 		}
 
 		$arrowFunctionCallArgs = $expr->getAttribute(ArrowFunctionArgVisitor::ATTRIBUTE_NAME);
@@ -5158,7 +5160,7 @@ class NodeScopeResolver
 		if ($arrowFunctionType === null) {
 			throw new ShouldNotHappenException();
 		}
-		$nodeCallback(new InArrowFunctionNode($arrowFunctionType, $expr), $arrowFunctionScope);
+		$this->callNodeCallback($nodeCallback, new InArrowFunctionNode($arrowFunctionType, $expr), $arrowFunctionScope, $storage);
 		$exprResult = $this->processExprNode($stmt, $expr->expr, $arrowFunctionScope, $storage, $nodeCallback, ExpressionContext::createTopLevel());
 
 		$result = new ExpressionResult($scope, false, $exprResult->isAlwaysTerminating(), $exprResult->getThrowPoints(), $exprResult->getImpurePoints());
@@ -5262,9 +5264,9 @@ class NodeScopeResolver
 	): void
 	{
 		$this->processAttributeGroups($stmt, $param->attrGroups, $scope, $storage, $nodeCallback);
-		$nodeCallback($param, $scope);
+		$this->callNodeCallback($nodeCallback, $param, $scope, $storage);
 		if ($param->type !== null) {
-			$nodeCallback($param->type, $scope);
+			$this->callNodeCallback($nodeCallback, $param->type, $scope, $storage);
 		}
 		if ($param->default === null) {
 			return;
@@ -5301,18 +5303,18 @@ class NodeScopeResolver
 						$expr = new New_($attr->name, $attr->args);
 						$expr = ArgumentsNormalizer::reorderNewArguments($parametersAcceptor, $expr) ?? $expr;
 						$this->processArgs($stmt, $constructorReflection, null, $parametersAcceptor, $expr, $scope, $storage, $nodeCallback, ExpressionContext::createDeep());
-						$nodeCallback($attr, $scope);
+						$this->callNodeCallback($nodeCallback, $attr, $scope, $storage);
 						continue;
 					}
 				}
 
 				foreach ($attr->args as $arg) {
 					$this->processExprNode($stmt, $arg->value, $scope, $storage, $nodeCallback, ExpressionContext::createDeep());
-					$nodeCallback($arg, $scope);
+					$this->callNodeCallback($nodeCallback, $arg, $scope, $storage);
 				}
-				$nodeCallback($attr, $scope);
+				$this->callNodeCallback($nodeCallback, $attr, $scope, $storage);
 			}
-			$nodeCallback($attrGroup, $scope);
+			$this->callNodeCallback($nodeCallback, $attrGroup, $scope, $storage);
 		}
 	}
 
@@ -5338,7 +5340,7 @@ class NodeScopeResolver
 		$classReflection = $scope->getClassReflection();
 
 		foreach ($hooks as $hook) {
-			$nodeCallback($hook, $scope);
+			$this->callNodeCallback($nodeCallback, $hook, $scope, $storage);
 			$this->processAttributeGroups($stmt, $hook->attrGroups, $scope, $storage, $nodeCallback);
 
 			[, $phpDocParameterTypes,,,, $phpDocThrowType,,,,,,,, $phpDocComment] = $this->getPhpDocs($scope, $hook);
@@ -5371,12 +5373,12 @@ class NodeScopeResolver
 
 			$propertyReflection = $classReflection->getNativeProperty($propertyName);
 
-			$nodeCallback(new InPropertyHookNode(
+			$this->callNodeCallback($nodeCallback, new InPropertyHookNode(
 				$classReflection,
 				$hookReflection,
 				$propertyReflection,
 				$hook,
-			), $hookScope);
+			), $hookScope, $storage);
 
 			$stmts = $hook->getStmts();
 			if ($stmts === null) {
@@ -5423,7 +5425,7 @@ class NodeScopeResolver
 				$gatheredReturnStatements[] = new ReturnStatement($scope, $node);
 			}, StatementContext::createTopLevel())->toPublic();
 
-			$nodeCallback(new PropertyHookReturnStatementsNode(
+			$this->callNodeCallback($nodeCallback, new PropertyHookReturnStatementsNode(
 				$hook,
 				$gatheredReturnStatements,
 				$statementResult,
@@ -5432,7 +5434,7 @@ class NodeScopeResolver
 				$classReflection,
 				$hookReflection,
 				$propertyReflection,
-			), $hookScope);
+			), $hookScope, $storage);
 		}
 	}
 
@@ -5560,7 +5562,7 @@ class NodeScopeResolver
 			}
 
 			$originalArg = $arg->getAttribute(ArgumentsNormalizer::ORIGINAL_ARG_ATTRIBUTE) ?? $arg;
-			$nodeCallback($originalArg, $scope);
+			$this->callNodeCallback($nodeCallback, $originalArg, $scope, $storage);
 
 			$originalScope = $scope;
 			$scopeToPass = $scope;
@@ -5782,11 +5784,11 @@ class NodeScopeResolver
 						|| !(new ThisType($nakedMethodReflection->getDeclaringClass()))->isSuperTypeOf($nakedReturnType)->yes()
 						|| $nakedMethodReflection->isPure()->no()
 					) {
-						$nodeCallback(new InvalidateExprNode($arg->value), $scope);
+						$this->callNodeCallback($nodeCallback, new InvalidateExprNode($arg->value), $scope, $storage);
 						$scope = $scope->invalidateExpression($arg->value, true);
 					}
 				} elseif (!(new ResourceType())->isSuperTypeOf($argType)->no()) {
-					$nodeCallback(new InvalidateExprNode($arg->value), $scope);
+					$this->callNodeCallback($nodeCallback, new InvalidateExprNode($arg->value), $scope, $storage);
 					$scope = $scope->invalidateExpression($arg->value, true);
 				}
 			}
@@ -5897,7 +5899,7 @@ class NodeScopeResolver
 		bool $enterExpressionAssign,
 	): ExpressionResult
 	{
-		$nodeCallback($var, $enterExpressionAssign ? $scope->enterExpressionAssign($var) : $scope);
+		$this->callNodeCallback($nodeCallback, $var, $enterExpressionAssign ? $scope->enterExpressionAssign($var) : $scope, $storage);
 		$hasYield = false;
 		$throwPoints = [];
 		$impurePoints = [];
@@ -5953,7 +5955,7 @@ class NodeScopeResolver
 			$conditionalExpressions = $this->processSureTypesForConditionalExpressionsAfterAssign($scope, $var->name, $conditionalExpressions, $falseySpecifiedTypes, $falseyType);
 			$conditionalExpressions = $this->processSureNotTypesForConditionalExpressionsAfterAssign($scope, $var->name, $conditionalExpressions, $falseySpecifiedTypes, $falseyType);
 
-			$nodeCallback(new VariableAssignNode($var, $assignedExpr), $scopeBeforeAssignEval);
+			$this->callNodeCallback($nodeCallback, new VariableAssignNode($var, $assignedExpr), $scopeBeforeAssignEval, $storage);
 			$scope = $scope->assignVariable($var->name, $type, $scope->getNativeType($assignedExpr), TrinaryLogic::createYes());
 			foreach ($conditionalExpressions as $exprString => $holders) {
 				$scope = $scope->addConditionalExpressions($exprString, $holders);
@@ -6013,7 +6015,7 @@ class NodeScopeResolver
 
 				// Callback was already called for last dim at the beginning of the method.
 				if ($key !== $lastDimKey) {
-					$nodeCallback($dimFetch, $enterExpressionAssign ? $scope->enterExpressionAssign($dimFetch) : $scope);
+					$this->callNodeCallback($nodeCallback, $dimFetch, $enterExpressionAssign ? $scope->enterExpressionAssign($dimFetch) : $scope, $storage);
 				}
 
 				if ($dimExpr === null) {
@@ -6096,11 +6098,11 @@ class NodeScopeResolver
 
 			if ($varType->isArray()->yes() || !(new ObjectType(ArrayAccess::class))->isSuperTypeOf($varType)->yes()) {
 				if ($var instanceof Variable && is_string($var->name)) {
-					$nodeCallback(new VariableAssignNode($var, $assignedPropertyExpr), $scopeBeforeAssignEval);
+					$this->callNodeCallback($nodeCallback, new VariableAssignNode($var, $assignedPropertyExpr), $scopeBeforeAssignEval, $storage);
 					$scope = $scope->assignVariable($var->name, $valueToWrite, $nativeValueToWrite, TrinaryLogic::createYes());
 				} else {
 					if ($var instanceof PropertyFetch || $var instanceof StaticPropertyFetch) {
-						$nodeCallback(new PropertyAssignNode($var, $assignedPropertyExpr, $isAssignOp), $scopeBeforeAssignEval);
+						$this->callNodeCallback($nodeCallback, new PropertyAssignNode($var, $assignedPropertyExpr, $isAssignOp), $scopeBeforeAssignEval, $storage);
 						if ($var instanceof PropertyFetch && $var->name instanceof Node\Identifier && !$isAssignOp) {
 							$scope = $scope->assignInitializedProperty($scope->getType($var->var), $var->name->toString());
 						}
@@ -6113,9 +6115,9 @@ class NodeScopeResolver
 				}
 			} else {
 				if ($var instanceof Variable) {
-					$nodeCallback(new VariableAssignNode($var, $assignedPropertyExpr), $scopeBeforeAssignEval);
+					$this->callNodeCallback($nodeCallback, new VariableAssignNode($var, $assignedPropertyExpr), $scopeBeforeAssignEval, $storage);
 				} elseif ($var instanceof PropertyFetch || $var instanceof StaticPropertyFetch) {
-					$nodeCallback(new PropertyAssignNode($var, $assignedPropertyExpr, $isAssignOp), $scopeBeforeAssignEval);
+					$this->callNodeCallback($nodeCallback, new PropertyAssignNode($var, $assignedPropertyExpr, $isAssignOp), $scopeBeforeAssignEval, $storage);
 					if ($var instanceof PropertyFetch && $var->name instanceof Node\Identifier && !$isAssignOp) {
 						$scope = $scope->assignInitializedProperty($scope->getType($var->var), $var->name->toString());
 					}
@@ -6178,7 +6180,7 @@ class NodeScopeResolver
 			if ($propertyName !== null && $propertyHolderType->hasInstanceProperty($propertyName)->yes()) {
 				$propertyReflection = $propertyHolderType->getInstanceProperty($propertyName, $scope);
 				$assignedExprType = $scope->getType($assignedExpr);
-				$nodeCallback(new PropertyAssignNode($var, $assignedExpr, $isAssignOp), $scopeBeforeAssignEval);
+				$this->callNodeCallback($nodeCallback, new PropertyAssignNode($var, $assignedExpr, $isAssignOp), $scopeBeforeAssignEval, $storage);
 				if ($propertyReflection->canChangeTypeAfterAssignment()) {
 					if ($propertyReflection->hasNativeType()) {
 						$propertyNativeType = $propertyReflection->getNativeType();
@@ -6224,7 +6226,7 @@ class NodeScopeResolver
 			} else {
 				// fallback
 				$assignedExprType = $scope->getType($assignedExpr);
-				$nodeCallback(new PropertyAssignNode($var, $assignedExpr, $isAssignOp), $scopeBeforeAssignEval);
+				$this->callNodeCallback($nodeCallback, new PropertyAssignNode($var, $assignedExpr, $isAssignOp), $scopeBeforeAssignEval, $storage);
 				$scope = $scope->assignExpression($var, $assignedExprType, $scope->getNativeType($assignedExpr));
 				// simulate dynamic property assign by __set to get throw points
 				if (!$propertyHolderType->hasMethod('__set')->no()) {
@@ -6270,7 +6272,7 @@ class NodeScopeResolver
 			if ($propertyName !== null) {
 				$propertyReflection = $scope->getStaticPropertyReflection($propertyHolderType, $propertyName);
 				$assignedExprType = $scope->getType($assignedExpr);
-				$nodeCallback(new PropertyAssignNode($var, $assignedExpr, $isAssignOp), $scopeBeforeAssignEval);
+				$this->callNodeCallback($nodeCallback, new PropertyAssignNode($var, $assignedExpr, $isAssignOp), $scopeBeforeAssignEval, $storage);
 				if ($propertyReflection !== null && $propertyReflection->canChangeTypeAfterAssignment()) {
 					if ($propertyReflection->hasNativeType()) {
 						$propertyNativeType = $propertyReflection->getNativeType();
@@ -6301,7 +6303,7 @@ class NodeScopeResolver
 			} else {
 				// fallback
 				$assignedExprType = $scope->getType($assignedExpr);
-				$nodeCallback(new PropertyAssignNode($var, $assignedExpr, $isAssignOp), $scopeBeforeAssignEval);
+				$this->callNodeCallback($nodeCallback, new PropertyAssignNode($var, $assignedExpr, $isAssignOp), $scopeBeforeAssignEval, $storage);
 				$scope = $scope->assignExpression($var, $assignedExprType, $scope->getNativeType($assignedExpr));
 			}
 		} elseif ($var instanceof List_) {
@@ -6321,7 +6323,7 @@ class NodeScopeResolver
 					$itemScope = $itemScope->enterExpressionAssign($arrayItem->value);
 				}
 				$itemScope = $this->lookForSetAllowedUndefinedExpressions($itemScope, $arrayItem->value);
-				$nodeCallback($arrayItem, $itemScope);
+				$this->callNodeCallback($nodeCallback, $arrayItem, $itemScope, $storage);
 				if ($arrayItem->key !== null) {
 					$keyResult = $this->processExprNode($stmt, $arrayItem->key, $itemScope, $storage, $nodeCallback, $context->enterDeep());
 					$hasYield = $hasYield || $keyResult->hasYield();
@@ -6408,11 +6410,11 @@ class NodeScopeResolver
 			}
 
 			if ($var instanceof Variable && is_string($var->name)) {
-				$nodeCallback(new VariableAssignNode($var, $assignedPropertyExpr), $scope);
+				$this->callNodeCallback($nodeCallback, new VariableAssignNode($var, $assignedPropertyExpr), $scope, $storage);
 				$scope = $scope->assignVariable($var->name, $valueToWrite, $nativeValueToWrite, TrinaryLogic::createYes());
 			} else {
 				if ($var instanceof PropertyFetch || $var instanceof StaticPropertyFetch) {
-					$nodeCallback(new PropertyAssignNode($var, $assignedPropertyExpr, $isAssignOp), $scope);
+					$this->callNodeCallback($nodeCallback, new PropertyAssignNode($var, $assignedPropertyExpr, $isAssignOp), $scope, $storage);
 				}
 				$scope = $scope->assignExpression(
 					$var,
@@ -6679,7 +6681,7 @@ class NodeScopeResolver
 	/**
 	 * @param callable(Node $node, Scope $scope): void $nodeCallback
 	 */
-	private function processStmtVarAnnotation(MutatingScope $scope, Node\Stmt $stmt, ?Expr $defaultExpr, callable $nodeCallback): MutatingScope
+	private function processStmtVarAnnotation(MutatingScope $scope, ExpressionResultStorage $storage, Node\Stmt $stmt, ?Expr $defaultExpr, callable $nodeCallback): MutatingScope
 	{
 		$function = $scope->getFunction();
 		$variableLessTags = [];
@@ -6733,7 +6735,7 @@ class NodeScopeResolver
 				$variableNode = new Variable($name, $stmt->getAttributes());
 				$originalType = $scope->getVariableType($name);
 				if (!$originalType->equals($varTag->getType())) {
-					$nodeCallback(new VarTagChangedExpressionTypeNode($varTag, $variableNode), $scope);
+					$this->callNodeCallback($nodeCallback, new VarTagChangedExpressionTypeNode($varTag, $variableNode), $scope, $storage);
 				}
 
 				$scope = $scope->assignVariable(
@@ -6749,7 +6751,7 @@ class NodeScopeResolver
 			$originalType = $scope->getType($defaultExpr);
 			$varTag = $variableLessTags[0];
 			if (!$originalType->equals($varTag->getType())) {
-				$nodeCallback(new VarTagChangedExpressionTypeNode($varTag, $defaultExpr), $scope);
+				$this->callNodeCallback($nodeCallback, new VarTagChangedExpressionTypeNode($varTag, $defaultExpr), $scope, $storage);
 			}
 			$scope = $scope->assignExpression($defaultExpr, $varTag->getType(), new MixedType());
 		}
@@ -7015,7 +7017,7 @@ class NodeScopeResolver
 					throw new ShouldNotHappenException();
 				}
 				$traitScope = $scope->enterTrait($traitReflection);
-				$nodeCallback(new InTraitNode($node, $traitReflection, $scope->getClassReflection()), $traitScope);
+				$this->callNodeCallback($nodeCallback, new InTraitNode($node, $traitReflection, $scope->getClassReflection()), $traitScope, $storage);
 				$this->processStmtNodesInternal($node, $stmts, $traitScope, $storage, $nodeCallback, StatementContext::createTopLevel());
 				return;
 			}
