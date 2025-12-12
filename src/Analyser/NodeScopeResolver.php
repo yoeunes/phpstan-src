@@ -338,7 +338,7 @@ class NodeScopeResolver
 			$this->processUnreachableStatement($nextStmts, $scope, $expressionResultStorage, $nodeCallback);
 		}
 
-		$this->processPendingFibers($expressionResultStorage, $nodeCallback);
+		$this->processPendingFibers($expressionResultStorage);
 	}
 
 	private function storeResult(ExpressionResultStorage $storage, Expr $expr, ExpressionResult $result): void
@@ -347,7 +347,7 @@ class NodeScopeResolver
 		$this->processPendingFibersForRequestedExpr($storage, $expr, $result);
 	}
 
-	protected function processPendingFibers(ExpressionResultStorage $storage, callable $nodeCallback): void
+	protected function processPendingFibers(ExpressionResultStorage $storage): void
 	{
 	}
 
@@ -406,7 +406,7 @@ class NodeScopeResolver
 			$nodeCallback,
 			$context,
 		)->toPublic();
-		$this->processPendingFibers($storage, $nodeCallback);
+		$this->processPendingFibers($storage);
 
 		return $result;
 	}
