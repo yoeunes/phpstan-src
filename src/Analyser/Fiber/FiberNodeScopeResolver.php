@@ -10,6 +10,7 @@ use PHPStan\Analyser\ExpressionResult;
 use PHPStan\Analyser\ExpressionResultStorage;
 use PHPStan\Analyser\MutatingScope;
 use PHPStan\Analyser\NodeScopeResolver;
+use PHPStan\Analyser\NoopNodeCallback;
 use PHPStan\DependencyInjection\AutowiredService;
 use PHPStan\ShouldNotHappenException;
 use function get_debug_type;
@@ -65,7 +66,7 @@ final class FiberNodeScopeResolver extends NodeScopeResolver
 		}
 	}
 
-	protected function processPendingFibers(ExpressionResultStorage $storage, callable $nodeCallback): void
+	protected function processPendingFibers(ExpressionResultStorage $storage): void
 	{
 		foreach ($storage->pendingFibers as $pending) {
 			$request = $pending['request'];
@@ -78,12 +79,12 @@ final class FiberNodeScopeResolver extends NodeScopeResolver
 			$this->processExprNode(
 				new Node\Stmt\Expression($request->expr),
 				$request->expr,
-				$request->scope,
+				$request->scope->toMutatingScope(),
 				$storage,
-				$nodeCallback,
+				new NoopNodeCallback(),
 				ExpressionContext::createTopLevel(),
 			);
-			$this->processPendingFibers($storage, $nodeCallback);
+			$this->processPendingFibers($storage);
 
 			// Break and restart the loop since the array may have been modified
 			return;

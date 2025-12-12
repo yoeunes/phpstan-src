@@ -27,6 +27,7 @@ use PhpParser\Node\Scalar\String_;
 use PhpParser\Node\Stmt\ClassMethod;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\NodeFinder;
+use PHPStan\Analyser\Fiber\FiberScope;
 use PHPStan\Node\ExecutionEndNode;
 use PHPStan\Node\Expr\AlwaysRememberedExpr;
 use PHPStan\Node\Expr\ExistingArrayDimFetch;
@@ -247,6 +248,10 @@ class MutatingScope implements Scope, NodeCallbackInvoker
 
 	public function toFiberScope(): self
 	{
+		if (static::class === FiberScope::class) {
+			return $this;
+		}
+
 		return $this->scopeFactory->toFiberFactory()->create(
 			$this->context,
 			$this->isDeclareStrictTypes(),
@@ -267,7 +272,7 @@ class MutatingScope implements Scope, NodeCallbackInvoker
 		);
 	}
 
-	protected function toMutatingScope(): self
+	public function toMutatingScope(): self
 	{
 		if (static::class === self::class) {
 			return $this;
