@@ -20,11 +20,9 @@ final class FiberNodeScopeResolver extends NodeScopeResolver
 
 	protected function callNodeCallback(
 		callable $nodeCallback,
-		Node\Stmt $stmt,
 		Node $node,
 		MutatingScope $scope,
 		ExpressionResultStorage $storage,
-		ExpressionContext $context,
 	): void
 	{
 		$fiber = new Fiber(static function () use ($node, $scope, $nodeCallback) {
