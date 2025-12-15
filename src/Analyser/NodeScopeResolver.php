@@ -2240,7 +2240,7 @@ class NodeScopeResolver
 			$hasYield = false;
 			$throwPoints = [];
 			foreach ($stmt->uses as $use) {
-				$this->callNodeCallback($node, $use, $scope, $storage);
+				$this->callNodeCallback($nodeCallback, $use, $scope, $storage);
 			}
 			$impurePoints = [];
 		} else {
