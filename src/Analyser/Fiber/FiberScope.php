@@ -19,7 +19,7 @@ final class FiberScope extends MutatingScope
 			new ExpressionAnalysisRequest($node, $this),
 		);
 
-		return $exprResult->getScope()->toMutatingScope()->getType($node);
+		return $exprResult->getBeforeScope()->toMutatingScope()->getType($node);
 	}
 
 	/** @api */
@@ -30,7 +30,7 @@ final class FiberScope extends MutatingScope
 			new ExpressionAnalysisRequest($expr, $this),
 		);
 
-		return $exprResult->getScope()->toMutatingScope()->getNativeType($expr);
+		return $exprResult->getBeforeScope()->toMutatingScope()->getNativeType($expr);
 	}
 
 	public function getKeepVoidType(Expr $node): Type
@@ -40,7 +40,7 @@ final class FiberScope extends MutatingScope
 			new ExpressionAnalysisRequest($node, $this),
 		);
 
-		return $exprResult->getScope()->toMutatingScope()->getKeepVoidType($node);
+		return $exprResult->getBeforeScope()->toMutatingScope()->getKeepVoidType($node);
 	}
 
 }
