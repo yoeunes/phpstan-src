@@ -383,7 +383,7 @@ final class FilterFunctionReturnTypeHelper
 					return is_int($hexValue) ? new ConstantIntegerType($hexValue) : $defaultType;
 				}
 
-				return preg_match('/\A[+-]?(?:0|[1-9][0-9]*)\z/', $value) === 1 ? $in->toInteger() : $defaultType;
+				return preg_match('/\A[+\-]?(?:0|[1-9]\d*)\z/', $value) === 1 ? $in->toInteger() : $defaultType;
 			}
 		}
 

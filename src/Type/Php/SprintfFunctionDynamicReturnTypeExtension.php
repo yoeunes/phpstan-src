@@ -99,7 +99,7 @@ final class SprintfFunctionDynamicReturnTypeExtension implements DynamicFunction
 			if (
 				is_array($singlePlaceholderEarlyReturn)
 				// The printf format is %[argnum$][flags][width][.precision]specifier.
-				&& preg_match('/^%(?P<argnum>[0-9]*\$)?(?P<width>[0-9]*)\.?[0-9]*(?P<specifier>[sbdeEfFgGhHouxX])$/', $constantString->getValue(), $matches) === 1
+				&& preg_match('/^%(?<argnum>\d*\$)?(?<width>\d*)\.?\d*(?<specifier>[sbdeEfFgGhHouxX])$/', $constantString->getValue(), $matches) === 1
 			) {
 				if ($matches['argnum'] !== '') {
 					// invalid positional argument

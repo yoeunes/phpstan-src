@@ -168,7 +168,7 @@ final class RichParser implements Parser
 			if ($type === T_DOC_COMMENT) {
 				$lines += $this->getLinesToIgnoreForTokenByIgnoreComment($text, $line, '@phpstan-ignore-line', false);
 				if ($isNextLine) {
-					$pattern = sprintf('~%s~si', implode('|', [self::PHPDOC_TAG_REGEX, self::PHPDOC_DOCTRINE_TAG_REGEX]));
+					$pattern = sprintf('~%s~i', implode('|', [self::PHPDOC_TAG_REGEX, self::PHPDOC_DOCTRINE_TAG_REGEX]));
 					$r = preg_match_all($pattern, $text, $pregMatches, PREG_OFFSET_CAPTURE);
 					if ($r !== false) {
 						$c = count($pregMatches[0]);
